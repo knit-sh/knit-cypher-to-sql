@@ -255,6 +255,36 @@ static int emit_agg(SqlBuf *b, const Expr *e, const Catalog *cat,
 }
 
 /*
+ * Emit a scalar (non-aggregate) function call by pass-through: the name
+ * verbatim, then its arguments translated like any value expression. The name
+ * comes from an IDENT token ([A-Za-z_][A-Za-z0-9_]*), so it is a safe SQL
+ * identifier; the transpiler runs no SQL, so an unknown function is passed
+ * through unchecked and SQLite validates it when Knit executes the query.
+ */
+static int emit_scalar_func(SqlBuf *b, const Expr *e, const Catalog *cat,
+                           Bind *binds, int nb, Slot *slots, char **errmsg)
+{
+	if (e->func_star)
+		return fail(errmsg, "'*' is only valid as count(*)");
+	if (e->func_distinct)
+		return fail(errmsg,
+			"DISTINCT is only valid in an aggregate call");
+
+	sqlbuf_append(b, e->func);
+	sqlbuf_append_char(b, '(');
+	int first = 1;
+	for (ExprList *l = e->args; l; l = l->next) {
+		if (!first)
+			sqlbuf_append(b, ", ");
+		first = 0;
+		if (emit_expr(b, l->expr, cat, binds, nb, slots, errmsg))
+			return 1;
+	}
+	sqlbuf_append_char(b, ')');
+	return 0;
+}
+
+/*
  * Emit a whole-entity reference (RETURN a / RETURN r) as a json_object over the
  * entity's catalog columns in schema order: json_object('c', var."c", ...). A
  * node needs a label to know its table and is marked referenced so its table is
@@ -645,11 +675,26 @@ static int emit_expr(SqlBuf *b, const Expr *e, const Catalog *cat,
 	case EXPR_LITERAL:
 		emit_literal(b, e);
 		return 0;
+	case EXPR_CAST:
+		sqlbuf_append(b, "CAST(");
+		if (emit_expr(b, e->left, cat, binds, nb, slots, errmsg))
+			return 1;
+		sqlbuf_append(b, " AS ");
+		sqlbuf_append(b, e->key);
+		sqlbuf_append_char(b, ')');
+		return 0;
 	case EXPR_VARIABLE:
 		return fail(errmsg,
 			"bare variable '%s' is not supported in WHERE yet", e->var);
 	case EXPR_FUNC:
-		return fail(errmsg, "functions are not supported in WHERE yet");
+		/* An aggregate is only meaningful as a top-level RETURN item
+		 * (where it drives the implicit GROUP BY); anywhere else -- in
+		 * WHERE or nested inside another expression -- reject it. A
+		 * scalar function passes through. */
+		if (agg_sql_name(e->func))
+			return fail(errmsg, "aggregate function %s() is only "
+				"valid as a top-level RETURN item", e->func);
+		return emit_scalar_func(b, e, cat, binds, nb, slots, errmsg);
 	}
 	return fail(errmsg, "unsupported expression in WHERE");
 }

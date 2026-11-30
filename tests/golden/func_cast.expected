@@ -1,0 +1,13 @@
+query
+  match
+    path
+      node a
+        label Foo
+  return
+    item AS r
+      func round
+        property a.x
+        int 2
+    item AS i
+      cast AS integer
+        property a.y

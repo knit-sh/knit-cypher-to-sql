@@ -50,6 +50,7 @@ typedef enum {
 	EXPR_VARIABLE,     /* var */
 	EXPR_FUNC,         /* func(args) */
 	EXPR_ARITH,        /* left <op> right, or unary <op> left */
+	EXPR_CAST,         /* CAST(left AS key) -- key holds the type name */
 	EXPR_LITERAL
 } ExprKind;
 
@@ -75,7 +76,7 @@ struct Expr {
 	ArithOp arith;      /* EXPR_ARITH */
 
 	char *var;          /* EXPR_VARIABLE / EXPR_PROPERTY */
-	char *key;          /* EXPR_PROPERTY */
+	char *key;          /* EXPR_PROPERTY key / EXPR_CAST type name */
 
 	char *func;         /* EXPR_FUNC name */
 	int func_distinct;  /* count(DISTINCT ...) */
@@ -181,6 +182,7 @@ Expr *ast_expr_property(char *var, char *key);
 Expr *ast_expr_variable(char *var);
 Expr *ast_expr_func(char *func, int distinct, int star, ExprList *args);
 Expr *ast_expr_arith(ArithOp op, Expr *l, Expr *r);
+Expr *ast_expr_cast(Expr *operand, char *type);
 Expr *ast_expr_lit(LitKind kind, char *text, int boolval);
 
 NodePat *ast_node(char *var, StrList *labels, PropList *props);

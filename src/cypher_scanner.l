@@ -110,6 +110,7 @@ ASC                 { return ASC; }
 ASCENDING           { return ASC; }
 DESC                { return DESC; }
 DESCENDING          { return DESC; }
+CAST                { return CAST; }
 
 {DIGIT}+"."{DIGIT}+([eE][+-]?{DIGIT}+)?  { yylval->str = strdup(yytext); return REAL; }
 {DIGIT}+                                 { yylval->str = strdup(yytext); return INTEGER; }

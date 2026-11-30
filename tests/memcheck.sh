@@ -59,6 +59,7 @@ run $VG "$KG" "MATCH (a:\`ns:f\`)-[:calls*]->(b:\`ns2:g\`) RETURN b.id" < vg_sch
 run $VG "$KG" "MATCH (a:\`ns:f\`) RETURN a.y, count(a.x) AS n ORDER BY n DESC LIMIT 5" < vg_schema.txt
 run $VG "$KG" "MATCH (a:\`ns:f\`) RETURN collect(a.id) AS ids" < vg_schema.txt
 run $VG "$KG" "MATCH (a:\`ns:f\`)-[r:calls]->(b:\`ns2:g\`) WHERE (a.x + a.y) * 2 > -b.z % 3 RETURN (r.end_time - r.start_time) AS secs ORDER BY secs DESC" < vg_schema.txt
+run $VG "$KG" "MATCH (a:\`ns:f\`) WHERE abs(a.x) > 1 RETURN round((a.x - a.y), 2) AS d, cast(a.y AS integer) AS i, count(*) AS n" < vg_schema.txt
 run $VG "$KG" "MATCH (a:\`ns:f\`) RETURN a" < vg_schema.txt
 run $VG "$KG" "MATCH (a:\`ns:f\`)-[r:calls]->(b:\`ns2:g\`) RETURN a.id, b" < vg_schema.txt
 run $VG "$KG" "MATCH (a:\`ns:f\`)-[:calls {alias:'fast'}]->(b:\`ns2:g\`) RETURN b.id" < vg_schema.txt
@@ -68,6 +69,8 @@ run $VG "$KG" "MATCH (a:\`ns:f\`) RETURN a.nope" < vg_schema.txt
 run $VG "$KG" "MATCH (a:kv) RETURN a.key" < vg_schema.txt
 run $VG "$KG" "MATCH (a:\`ns:f\`) RETRUN a.x" < vg_schema.txt
 run $VG "$KG" "MATCH (a:\`ns:f\`) WHERE a.y STARTS WITH a.x RETURN a.y" < vg_schema.txt
+run $VG "$KG" "MATCH (a:\`ns:f\`) RETURN count(a.x) + 1" < vg_schema.txt
+run $VG "$KG" "MATCH (a:\`ns:f\`) RETURN cast(a.x)" < vg_schema.txt
 run $VG "$KG" "MATCH (a:\`ns:f\`)-[{nope:'x'}]->(b:\`ns2:g\`) RETURN b.id" < vg_schema.txt
 
 # Name map: --names/--names-file on success and error paths (ambiguous label,

@@ -55,7 +55,7 @@
 
 %token MATCH WHERE RETURN AS ORDER BY SKIP LIMIT DISTINCT
 %token AND OR NOT IN IS NULLTOK TRUETOK FALSETOK
-%token STARTS ENDS WITH CONTAINS ASC DESC
+%token STARTS ENDS WITH CONTAINS ASC DESC CAST
 %token ARROW_L ARROW_R LE GE NE DOTDOT
 
 %type <match>     match_clause match_list
@@ -306,6 +306,7 @@ func_call
 	| IDENT '(' '*' ')'                    { $$ = ast_expr_func($1, 0, 1, NULL); }
 	| IDENT '(' arg_list ')'               { $$ = ast_expr_func($1, 0, 0, $3); }
 	| IDENT '(' DISTINCT arg_list ')'      { $$ = ast_expr_func($1, 1, 0, $4); }
+	| CAST '(' expr AS IDENT ')'           { $$ = ast_expr_cast($3, $5); }
 	;
 
 arg_list

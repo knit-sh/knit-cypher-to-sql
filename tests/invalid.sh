@@ -41,6 +41,8 @@ MATCH (a) RETURN a.x +
 MATCH (a) WHERE a.x * RETURN a.x
 MATCH (a) RETURN * a.x
 MATCH (a) RETURN a.x % % a.y
+MATCH (a) RETURN cast(a.x)
+MATCH (a) RETURN cast(a.x AS)
 QUERIES
 
 exit $fail

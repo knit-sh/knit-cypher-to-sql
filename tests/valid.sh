@@ -54,6 +54,8 @@ MATCH (a) RETURN -a.x AS n
 MATCH (a) RETURN +a.x AS pos
 MATCH (a) RETURN round(a.x, 2) AS r
 MATCH (a) RETURN coalesce(a.x, 0) AS c
+MATCH (a) RETURN cast(a.x AS integer) AS i
+MATCH (a) WHERE cast(a.y AS real) > 1.0 RETURN a.x
 MATCH (a) WHERE a.x - a.y > 1 RETURN a.x
 MATCH (a) WHERE a.x + 1 * 2 >= a.y RETURN a.x
 MATCH (a) WHERE -a.x < 0 RETURN a.x

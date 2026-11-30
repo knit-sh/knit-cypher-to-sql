@@ -115,6 +115,13 @@ Expr *ast_expr_arith(ArithOp op, Expr *l, Expr *r)
 	return e;
 }
 
+Expr *ast_expr_cast(Expr *operand, char *type)
+{
+	Expr *e = ast_expr_bin(EXPR_CAST, operand, NULL);
+	e->key = type;
+	return e;
+}
+
 Expr *ast_expr_lit(LitKind kind, char *text, int boolval)
 {
 	Expr *e = xcalloc(sizeof(*e));
@@ -489,6 +496,10 @@ static void dump_expr(FILE *out, const Expr *e, int depth)
 		dump_expr(out, e->left, depth + 1);
 		if (e->right)
 			dump_expr(out, e->right, depth + 1);
+		break;
+	case EXPR_CAST:
+		fprintf(out, "cast AS %s\n", e->key);
+		dump_expr(out, e->left, depth + 1);
 		break;
 	case EXPR_LITERAL:
 		switch (e->lit_kind) {
