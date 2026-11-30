@@ -58,6 +58,7 @@ run $VG "$KG" "MATCH (a:\`ns:f\`)-[:calls*1..3]->(b:\`ns2:g\`) RETURN a.id, b.id
 run $VG "$KG" "MATCH (a:\`ns:f\`)-[:calls*]->(b:\`ns2:g\`) RETURN b.id" < vg_schema.txt
 run $VG "$KG" "MATCH (a:\`ns:f\`) RETURN a.y, count(a.x) AS n ORDER BY n DESC LIMIT 5" < vg_schema.txt
 run $VG "$KG" "MATCH (a:\`ns:f\`) RETURN collect(a.id) AS ids" < vg_schema.txt
+run $VG "$KG" "MATCH (a:\`ns:f\`)-[r:calls]->(b:\`ns2:g\`) WHERE (a.x + a.y) * 2 > -b.z % 3 RETURN (r.end_time - r.start_time) AS secs ORDER BY secs DESC" < vg_schema.txt
 run $VG "$KG" "MATCH (a:\`ns:f\`) RETURN a" < vg_schema.txt
 run $VG "$KG" "MATCH (a:\`ns:f\`)-[r:calls]->(b:\`ns2:g\`) RETURN a.id, b" < vg_schema.txt
 run $VG "$KG" "MATCH (a:\`ns:f\`)-[:calls {alias:'fast'}]->(b:\`ns2:g\`) RETURN b.id" < vg_schema.txt

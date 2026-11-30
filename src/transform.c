@@ -290,26 +290,33 @@ static int emit_entity(SqlBuf *b, const char *var, const Catalog *cat,
 	return 0;
 }
 
+/* An expression is an aggregate when it is a call to a known aggregate. */
+static int expr_is_aggregate(const Expr *e)
+{
+	return e->kind == EXPR_FUNC && agg_sql_name(e->func);
+}
+
 /* A RETURN item is an aggregate when its expression is an aggregate call. */
 static int item_is_aggregate(const ReturnItem *it)
 {
-	return it->expr->kind == EXPR_FUNC && agg_sql_name(it->expr->func);
+	return expr_is_aggregate(it->expr);
 }
 
-/* Emit one RETURN/GROUP BY expression: a property or an aggregate call. */
+/*
+ * Emit one RETURN/GROUP BY expression. A bare variable is a whole entity
+ * (json_object over its columns); a top-level aggregate call drives the
+ * implicit GROUP BY; anything else is a general value expression (a property, a
+ * computed arithmetic expression, a scalar function, ...) handled by emit_expr,
+ * so property references inside it still pull in their node's join.
+ */
 static int emit_return_expr(SqlBuf *b, const Expr *e, const Catalog *cat,
                            Bind *binds, int nb, Slot *slots, char **errmsg)
 {
-	if (e->kind == EXPR_PROPERTY)
-		return emit_property(b, e->var, e->key, cat, binds, nb, slots,
-			errmsg);
 	if (e->kind == EXPR_VARIABLE)
 		return emit_entity(b, e->var, cat, binds, nb, slots, errmsg);
-	if (e->kind == EXPR_FUNC)
+	if (expr_is_aggregate(e))
 		return emit_agg(b, e, cat, binds, nb, slots, errmsg);
-	return fail(errmsg,
-		"only property references (e.g. a.x), whole entities (e.g. a) "
-		"and aggregate functions are supported in RETURN yet");
+	return emit_expr(b, e, cat, binds, nb, slots, errmsg);
 }
 
 /* Does the RETURN list define `alias` (for an ORDER BY reference to it)? */
@@ -321,22 +328,14 @@ static int return_has_alias(const Return *r, const char *alias)
 	return 0;
 }
 
-/* Reject the RETURN constructs a later milestone will add, and validate the
- * projection tail's shape (SKIP/LIMIT must be integer literals). */
+/* Validate the projection tail's shape (RETURN *, and SKIP/LIMIT must be
+ * integer literals). The emittability of each RETURN item is enforced later at
+ * emit time (emit_return_expr), which is where binds and the catalog exist. */
 static int check_return_shape(const Return *r, char **errmsg)
 {
 	if (r->star)
 		return fail(errmsg, "RETURN * is not supported yet");
 
-	for (ReturnItem *it = r->items; it; it = it->next) {
-		if (it->expr->kind != EXPR_PROPERTY
-				&& it->expr->kind != EXPR_VARIABLE
-				&& it->expr->kind != EXPR_FUNC)
-			return fail(errmsg,
-				"only property references (e.g. a.x), whole entities "
-				"(e.g. a) and aggregate functions are supported in "
-				"RETURN yet");
-	}
 	if (r->skip && !(r->skip->kind == EXPR_LITERAL
 			&& r->skip->lit_kind == LIT_INT))
 		return fail(errmsg, "SKIP requires an integer literal");
@@ -485,6 +484,21 @@ static const char *cmp_op_sql(CmpOp op)
 	return "=";
 }
 
+/* SQL spelling of a binary arithmetic operator (unary is handled inline). */
+static const char *arith_op_sql(ArithOp op)
+{
+	switch (op) {
+	case ARITH_ADD: return "+";
+	case ARITH_SUB: return "-";
+	case ARITH_MUL: return "*";
+	case ARITH_DIV: return "/";
+	case ARITH_MOD: return "%";
+	case ARITH_NEG:
+	case ARITH_POS: break;
+	}
+	return "+";
+}
+
 /* Emit a literal value: numbers verbatim, strings quoted, bool as 1/0, NULL. */
 static void emit_literal(SqlBuf *b, const Expr *e)
 {
@@ -606,6 +620,25 @@ static int emit_expr(SqlBuf *b, const Expr *e, const Catalog *cat,
 		return emit_like(b, e, "%", "", cat, binds, nb, slots, errmsg);
 	case EXPR_CONTAINS:
 		return emit_like(b, e, "%", "%", cat, binds, nb, slots, errmsg);
+	case EXPR_ARITH:
+		/* Fully parenthesise so the AST's precedence is preserved in the
+		 * generated SQL regardless of SQLite's own operator rules. */
+		sqlbuf_append_char(b, '(');
+		if (e->arith == ARITH_NEG || e->arith == ARITH_POS) {
+			sqlbuf_append_char(b, e->arith == ARITH_NEG ? '-' : '+');
+			if (emit_expr(b, e->left, cat, binds, nb, slots, errmsg))
+				return 1;
+		} else {
+			if (emit_expr(b, e->left, cat, binds, nb, slots, errmsg))
+				return 1;
+			sqlbuf_append_char(b, ' ');
+			sqlbuf_append(b, arith_op_sql(e->arith));
+			sqlbuf_append_char(b, ' ');
+			if (emit_expr(b, e->right, cat, binds, nb, slots, errmsg))
+				return 1;
+		}
+		sqlbuf_append_char(b, ')');
+		return 0;
 	case EXPR_PROPERTY:
 		return emit_property(b, e->var, e->key, cat, binds, nb, slots,
 			errmsg);
