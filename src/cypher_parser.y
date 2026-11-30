@@ -55,7 +55,7 @@
 
 %token MATCH WHERE RETURN AS ORDER BY SKIP LIMIT DISTINCT
 %token AND OR NOT IN IS NULLTOK TRUETOK FALSETOK
-%token STARTS ENDS WITH CONTAINS ASC DESC
+%token STARTS ENDS WITH CONTAINS ASC DESC CAST
 %token ARROW_L ARROW_R LE GE NE DOTDOT
 
 %type <match>     match_clause match_list
@@ -79,6 +79,9 @@
 %left AND
 %right NOT
 %nonassoc '=' NE '<' '>' LE GE STARTS ENDS CONTAINS IN IS
+%left '+' '-'
+%left '*' '/' '%'
+%right UMINUS
 
 /*
  * When a parse fails, Bison discards the semantic values still on its stack.
@@ -280,6 +283,13 @@ expr
 	| expr IN '[' arg_list ']' %prec IN   { $$ = ast_expr_in($1, $4); }
 	| expr IS NULLTOK %prec IS            { $$ = ast_expr_is_null($1, 0); }
 	| expr IS NOT NULLTOK %prec IS        { $$ = ast_expr_is_null($1, 1); }
+	| expr '+' expr                { $$ = ast_expr_arith(ARITH_ADD, $1, $3); }
+	| expr '-' expr                { $$ = ast_expr_arith(ARITH_SUB, $1, $3); }
+	| expr '*' expr                { $$ = ast_expr_arith(ARITH_MUL, $1, $3); }
+	| expr '/' expr                { $$ = ast_expr_arith(ARITH_DIV, $1, $3); }
+	| expr '%' expr                { $$ = ast_expr_arith(ARITH_MOD, $1, $3); }
+	| '-' expr %prec UMINUS        { $$ = ast_expr_arith(ARITH_NEG, $2, NULL); }
+	| '+' expr %prec UMINUS        { $$ = ast_expr_arith(ARITH_POS, $2, NULL); }
 	| primary                      { $$ = $1; }
 	;
 
@@ -296,6 +306,7 @@ func_call
 	| IDENT '(' '*' ')'                    { $$ = ast_expr_func($1, 0, 1, NULL); }
 	| IDENT '(' arg_list ')'               { $$ = ast_expr_func($1, 0, 0, $3); }
 	| IDENT '(' DISTINCT arg_list ')'      { $$ = ast_expr_func($1, 1, 0, $4); }
+	| CAST '(' expr AS IDENT ')'           { $$ = ast_expr_cast($3, $5); }
 	;
 
 arg_list

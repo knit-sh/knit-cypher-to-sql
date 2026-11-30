@@ -255,6 +255,36 @@ static int emit_agg(SqlBuf *b, const Expr *e, const Catalog *cat,
 }
 
 /*
+ * Emit a scalar (non-aggregate) function call by pass-through: the name
+ * verbatim, then its arguments translated like any value expression. The name
+ * comes from an IDENT token ([A-Za-z_][A-Za-z0-9_]*), so it is a safe SQL
+ * identifier; the transpiler runs no SQL, so an unknown function is passed
+ * through unchecked and SQLite validates it when Knit executes the query.
+ */
+static int emit_scalar_func(SqlBuf *b, const Expr *e, const Catalog *cat,
+                           Bind *binds, int nb, Slot *slots, char **errmsg)
+{
+	if (e->func_star)
+		return fail(errmsg, "'*' is only valid as count(*)");
+	if (e->func_distinct)
+		return fail(errmsg,
+			"DISTINCT is only valid in an aggregate call");
+
+	sqlbuf_append(b, e->func);
+	sqlbuf_append_char(b, '(');
+	int first = 1;
+	for (ExprList *l = e->args; l; l = l->next) {
+		if (!first)
+			sqlbuf_append(b, ", ");
+		first = 0;
+		if (emit_expr(b, l->expr, cat, binds, nb, slots, errmsg))
+			return 1;
+	}
+	sqlbuf_append_char(b, ')');
+	return 0;
+}
+
+/*
  * Emit a whole-entity reference (RETURN a / RETURN r) as a json_object over the
  * entity's catalog columns in schema order: json_object('c', var."c", ...). A
  * node needs a label to know its table and is marked referenced so its table is
@@ -290,26 +320,33 @@ static int emit_entity(SqlBuf *b, const char *var, const Catalog *cat,
 	return 0;
 }
 
+/* An expression is an aggregate when it is a call to a known aggregate. */
+static int expr_is_aggregate(const Expr *e)
+{
+	return e->kind == EXPR_FUNC && agg_sql_name(e->func);
+}
+
 /* A RETURN item is an aggregate when its expression is an aggregate call. */
 static int item_is_aggregate(const ReturnItem *it)
 {
-	return it->expr->kind == EXPR_FUNC && agg_sql_name(it->expr->func);
+	return expr_is_aggregate(it->expr);
 }
 
-/* Emit one RETURN/GROUP BY expression: a property or an aggregate call. */
+/*
+ * Emit one RETURN/GROUP BY expression. A bare variable is a whole entity
+ * (json_object over its columns); a top-level aggregate call drives the
+ * implicit GROUP BY; anything else is a general value expression (a property, a
+ * computed arithmetic expression, a scalar function, ...) handled by emit_expr,
+ * so property references inside it still pull in their node's join.
+ */
 static int emit_return_expr(SqlBuf *b, const Expr *e, const Catalog *cat,
                            Bind *binds, int nb, Slot *slots, char **errmsg)
 {
-	if (e->kind == EXPR_PROPERTY)
-		return emit_property(b, e->var, e->key, cat, binds, nb, slots,
-			errmsg);
 	if (e->kind == EXPR_VARIABLE)
 		return emit_entity(b, e->var, cat, binds, nb, slots, errmsg);
-	if (e->kind == EXPR_FUNC)
+	if (expr_is_aggregate(e))
 		return emit_agg(b, e, cat, binds, nb, slots, errmsg);
-	return fail(errmsg,
-		"only property references (e.g. a.x), whole entities (e.g. a) "
-		"and aggregate functions are supported in RETURN yet");
+	return emit_expr(b, e, cat, binds, nb, slots, errmsg);
 }
 
 /* Does the RETURN list define `alias` (for an ORDER BY reference to it)? */
@@ -321,22 +358,14 @@ static int return_has_alias(const Return *r, const char *alias)
 	return 0;
 }
 
-/* Reject the RETURN constructs a later milestone will add, and validate the
- * projection tail's shape (SKIP/LIMIT must be integer literals). */
+/* Validate the projection tail's shape (RETURN *, and SKIP/LIMIT must be
+ * integer literals). The emittability of each RETURN item is enforced later at
+ * emit time (emit_return_expr), which is where binds and the catalog exist. */
 static int check_return_shape(const Return *r, char **errmsg)
 {
 	if (r->star)
 		return fail(errmsg, "RETURN * is not supported yet");
 
-	for (ReturnItem *it = r->items; it; it = it->next) {
-		if (it->expr->kind != EXPR_PROPERTY
-				&& it->expr->kind != EXPR_VARIABLE
-				&& it->expr->kind != EXPR_FUNC)
-			return fail(errmsg,
-				"only property references (e.g. a.x), whole entities "
-				"(e.g. a) and aggregate functions are supported in "
-				"RETURN yet");
-	}
 	if (r->skip && !(r->skip->kind == EXPR_LITERAL
 			&& r->skip->lit_kind == LIT_INT))
 		return fail(errmsg, "SKIP requires an integer literal");
@@ -485,6 +514,21 @@ static const char *cmp_op_sql(CmpOp op)
 	return "=";
 }
 
+/* SQL spelling of a binary arithmetic operator (unary is handled inline). */
+static const char *arith_op_sql(ArithOp op)
+{
+	switch (op) {
+	case ARITH_ADD: return "+";
+	case ARITH_SUB: return "-";
+	case ARITH_MUL: return "*";
+	case ARITH_DIV: return "/";
+	case ARITH_MOD: return "%";
+	case ARITH_NEG:
+	case ARITH_POS: break;
+	}
+	return "+";
+}
+
 /* Emit a literal value: numbers verbatim, strings quoted, bool as 1/0, NULL. */
 static void emit_literal(SqlBuf *b, const Expr *e)
 {
@@ -606,17 +650,51 @@ static int emit_expr(SqlBuf *b, const Expr *e, const Catalog *cat,
 		return emit_like(b, e, "%", "", cat, binds, nb, slots, errmsg);
 	case EXPR_CONTAINS:
 		return emit_like(b, e, "%", "%", cat, binds, nb, slots, errmsg);
+	case EXPR_ARITH:
+		/* Fully parenthesise so the AST's precedence is preserved in the
+		 * generated SQL regardless of SQLite's own operator rules. */
+		sqlbuf_append_char(b, '(');
+		if (e->arith == ARITH_NEG || e->arith == ARITH_POS) {
+			sqlbuf_append_char(b, e->arith == ARITH_NEG ? '-' : '+');
+			if (emit_expr(b, e->left, cat, binds, nb, slots, errmsg))
+				return 1;
+		} else {
+			if (emit_expr(b, e->left, cat, binds, nb, slots, errmsg))
+				return 1;
+			sqlbuf_append_char(b, ' ');
+			sqlbuf_append(b, arith_op_sql(e->arith));
+			sqlbuf_append_char(b, ' ');
+			if (emit_expr(b, e->right, cat, binds, nb, slots, errmsg))
+				return 1;
+		}
+		sqlbuf_append_char(b, ')');
+		return 0;
 	case EXPR_PROPERTY:
 		return emit_property(b, e->var, e->key, cat, binds, nb, slots,
 			errmsg);
 	case EXPR_LITERAL:
 		emit_literal(b, e);
 		return 0;
+	case EXPR_CAST:
+		sqlbuf_append(b, "CAST(");
+		if (emit_expr(b, e->left, cat, binds, nb, slots, errmsg))
+			return 1;
+		sqlbuf_append(b, " AS ");
+		sqlbuf_append(b, e->key);
+		sqlbuf_append_char(b, ')');
+		return 0;
 	case EXPR_VARIABLE:
 		return fail(errmsg,
 			"bare variable '%s' is not supported in WHERE yet", e->var);
 	case EXPR_FUNC:
-		return fail(errmsg, "functions are not supported in WHERE yet");
+		/* An aggregate is only meaningful as a top-level RETURN item
+		 * (where it drives the implicit GROUP BY); anywhere else -- in
+		 * WHERE or nested inside another expression -- reject it. A
+		 * scalar function passes through. */
+		if (agg_sql_name(e->func))
+			return fail(errmsg, "aggregate function %s() is only "
+				"valid as a top-level RETURN item", e->func);
+		return emit_scalar_func(b, e, cat, binds, nb, slots, errmsg);
 	}
 	return fail(errmsg, "unsupported expression in WHERE");
 }

@@ -108,6 +108,20 @@ Expr *ast_expr_func(char *func, int distinct, int star, ExprList *args)
 	return e;
 }
 
+Expr *ast_expr_arith(ArithOp op, Expr *l, Expr *r)
+{
+	Expr *e = ast_expr_bin(EXPR_ARITH, l, r);
+	e->arith = op;
+	return e;
+}
+
+Expr *ast_expr_cast(Expr *operand, char *type)
+{
+	Expr *e = ast_expr_bin(EXPR_CAST, operand, NULL);
+	e->key = type;
+	return e;
+}
+
 Expr *ast_expr_lit(LitKind kind, char *text, int boolval)
 {
 	Expr *e = xcalloc(sizeof(*e));
@@ -385,6 +399,20 @@ static const char *cmp_name(CmpOp op)
 	return "?";
 }
 
+static const char *arith_name(ArithOp op)
+{
+	switch (op) {
+	case ARITH_ADD: return "+";
+	case ARITH_SUB: return "-";
+	case ARITH_MUL: return "*";
+	case ARITH_DIV: return "/";
+	case ARITH_MOD: return "%";
+	case ARITH_NEG: return "neg";
+	case ARITH_POS: return "pos";
+	}
+	return "?";
+}
+
 static void dump_expr(FILE *out, const Expr *e, int depth);
 
 static void dump_exprlist(FILE *out, const ExprList *l, int depth)
@@ -462,6 +490,16 @@ static void dump_expr(FILE *out, const Expr *e, int depth)
 			e->func_distinct ? " DISTINCT" : "",
 			e->func_star ? " *" : "");
 		dump_exprlist(out, e->args, depth + 1);
+		break;
+	case EXPR_ARITH:
+		fprintf(out, "arith %s\n", arith_name(e->arith));
+		dump_expr(out, e->left, depth + 1);
+		if (e->right)
+			dump_expr(out, e->right, depth + 1);
+		break;
+	case EXPR_CAST:
+		fprintf(out, "cast AS %s\n", e->key);
+		dump_expr(out, e->left, depth + 1);
 		break;
 	case EXPR_LITERAL:
 		switch (e->lit_kind) {

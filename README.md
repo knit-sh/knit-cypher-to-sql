@@ -137,8 +137,15 @@ knit-cypher-to-sql is specifically designed for the needs of the Knit framework,
   edge of any type, dropping the `edge_type` filter from the generated SQL
 - `WHERE`: `= <> < > <= >=`, `AND` / `OR` / `NOT`, `IN […]`, `IS [NOT] NULL`,
   `STARTS WITH` / `ENDS WITH` / `CONTAINS` (→ `LIKE`)
+- Arithmetic in any value expression (`RETURN`, `WHERE`): binary `+ - * / %`, unary `-` / `+`, and
+  parentheses, with SQLite-matching precedence — e.g. `RETURN (e.end_time - e.start_time) AS secs`
 - Aggregation: `count`, `collect` (→ `json_group_array`), `sum`, `avg`, `min`, `max`, with implicit
-  `GROUP BY` on the non-aggregated `RETURN` items
+  `GROUP BY` on the non-aggregated `RETURN` items. An aggregate is valid only as a top-level `RETURN`
+  item (not in `WHERE`, not nested in another expression)
+- Scalar functions pass through: any non-aggregate call (e.g. `round`, `abs`, `coalesce`, `length`,
+  `lower`) is emitted verbatim with its arguments translated as value expressions. The transpiler
+  runs no SQL, so an unknown function is passed through unchecked and SQLite validates it when Knit
+  runs the query. `CAST(expr AS type)` is supported with its `AS`-syntax
 - `RETURN a` / `RETURN r` expand a whole node/relationship to a `json_object(...)` of its columns
 - Inline relationship property maps: `-[{alias:'fast'}]->` lowers to the same `edge.alias = 'fast'`
   predicate as the `WHERE` form (each key must be an edge column and each value a literal). Supported

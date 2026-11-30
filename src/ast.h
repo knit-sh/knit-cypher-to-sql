@@ -49,10 +49,21 @@ typedef enum {
 	EXPR_PROPERTY,     /* var.key */
 	EXPR_VARIABLE,     /* var */
 	EXPR_FUNC,         /* func(args) */
+	EXPR_ARITH,        /* left <op> right, or unary <op> left */
+	EXPR_CAST,         /* CAST(left AS key) -- key holds the type name */
 	EXPR_LITERAL
 } ExprKind;
 
 typedef enum { CMP_EQ, CMP_NE, CMP_LT, CMP_GT, CMP_LE, CMP_GE } CmpOp;
+
+/*
+ * Arithmetic operator for EXPR_ARITH. The binary forms use left and right; the
+ * unary forms (ARITH_NEG, ARITH_POS) use left only (right is NULL).
+ */
+typedef enum {
+	ARITH_ADD, ARITH_SUB, ARITH_MUL, ARITH_DIV, ARITH_MOD,
+	ARITH_NEG, ARITH_POS
+} ArithOp;
 
 typedef enum { LIT_INT, LIT_REAL, LIT_STRING, LIT_BOOL, LIT_NULL } LitKind;
 
@@ -62,9 +73,10 @@ struct Expr {
 	Expr *left;         /* operands for boolean/comparison/string/IN/IS */
 	Expr *right;
 	CmpOp cmp;          /* EXPR_CMP */
+	ArithOp arith;      /* EXPR_ARITH */
 
 	char *var;          /* EXPR_VARIABLE / EXPR_PROPERTY */
-	char *key;          /* EXPR_PROPERTY */
+	char *key;          /* EXPR_PROPERTY key / EXPR_CAST type name */
 
 	char *func;         /* EXPR_FUNC name */
 	int func_distinct;  /* count(DISTINCT ...) */
@@ -169,6 +181,8 @@ Expr *ast_expr_is_null(Expr *l, int negated);
 Expr *ast_expr_property(char *var, char *key);
 Expr *ast_expr_variable(char *var);
 Expr *ast_expr_func(char *func, int distinct, int star, ExprList *args);
+Expr *ast_expr_arith(ArithOp op, Expr *l, Expr *r);
+Expr *ast_expr_cast(Expr *operand, char *type);
 Expr *ast_expr_lit(LitKind kind, char *text, int boolval);
 
 NodePat *ast_node(char *var, StrList *labels, PropList *props);

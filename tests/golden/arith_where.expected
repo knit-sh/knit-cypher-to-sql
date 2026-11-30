@@ -1,0 +1,18 @@
+query
+  match
+    path
+      node a
+        label Foo
+    where
+      CMP >
+        arith *
+          arith +
+            property a.x
+            property a.y
+          int 2
+        arith %
+          property a.z
+          int 3
+  return
+    item
+      property a.x

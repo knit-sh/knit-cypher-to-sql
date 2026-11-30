@@ -133,6 +133,75 @@ expect 'MATCH (a:`ns:f`) RETURN a.x ORDER BY a.x SKIP 1 LIMIT 2' \
 expect 'MATCH (a:`ns:f`) RETURN a.x SKIP 1' \
 	'SELECT a."x" FROM "ns:f" a LIMIT -1 OFFSET 1'
 
+# Arithmetic in RETURN and WHERE: binary + - * / %, unary -, parentheses, and
+# SQLite-matching precedence. A binary/unary node is fully parenthesised so the
+# AST precedence is preserved regardless of SQLite's own operator rules.
+expect 'MATCH (a:`ns:f`) WHERE a.x - a.y > 1 RETURN a.x' \
+	'SELECT a."x" FROM "ns:f" a WHERE (a."x" - a."y") > 1'
+expect 'MATCH (a:`ns:f`) WHERE a.x + 1 * 2 >= a.y RETURN a.x' \
+	'SELECT a."x" FROM "ns:f" a WHERE (a."x" + (1 * 2)) >= a."y"'
+expect 'MATCH (a:`ns:f`) RETURN -a.x AS n' \
+	'SELECT (-a."x") AS "n" FROM "ns:f" a'
+expect 'MATCH (a:`ns:f`) RETURN (a.x + a.y) * 2 AS p' \
+	'SELECT ((a."x" + a."y") * 2) AS "p" FROM "ns:f" a'
+expect 'MATCH (a:`ns:f`) RETURN a.x % 2 AS r' \
+	'SELECT (a."x" % 2) AS "r" FROM "ns:f" a'
+# A computed column groups by its whole expression when the query aggregates.
+expect 'MATCH (a:`ns:f`) RETURN a.x + a.y AS s, count(*) AS n' \
+	'SELECT (a."x" + a."y") AS "s", count(*) AS "n" FROM "ns:f" a GROUP BY (a."x" + a."y")'
+# A property inside a computed column still pulls in its node's join.
+expecth 'MATCH (a:`ns:f`)-[r:calls]->(b:`ns2:g`) RETURN (b.z + 1) AS zz' <<'EOF'
+SELECT (b."z" + 1) AS "zz" FROM "__provenance__" r JOIN "ns2:g" b ON b."id" = r."target_id" WHERE r."edge_type" = 'calls' AND r."source_name" = 'ns:f' AND r."target_name" = 'ns2:g'
+EOF
+# The motivating case: a run's duration from two edge timestamps, ordered by the
+# computed RETURN alias.
+expecth 'MATCH (a:`ns:f`)-[r:calls]->(b:`ns2:g`) RETURN (r.end_time - r.start_time) AS secs' <<'EOF'
+SELECT (r."end_time" - r."start_time") AS "secs" FROM "__provenance__" r WHERE r."edge_type" = 'calls' AND r."source_name" = 'ns:f' AND r."target_name" = 'ns2:g'
+EOF
+expecth 'MATCH (a:`ns:f`)-[r:calls]->(b:`ns2:g`) RETURN (r.end_time - r.start_time) AS secs ORDER BY secs DESC' <<'EOF'
+SELECT (r."end_time" - r."start_time") AS "secs" FROM "__provenance__" r WHERE r."edge_type" = 'calls' AND r."source_name" = 'ns:f' AND r."target_name" = 'ns2:g' ORDER BY "secs" DESC
+EOF
+# Arithmetic is still not a valid SKIP/LIMIT (integer literal only).
+reject 'MATCH (a:`ns:f`) RETURN a.x LIMIT 1 + 1'
+
+# Scalar functions pass through: the name is emitted verbatim and its arguments
+# are translated like any value expression. The transpiler runs no SQL, so an
+# unknown function is passed through (not rejected) and SQLite validates it when
+# Knit runs the query.
+expect 'MATCH (a:`ns:f`) RETURN round(a.x, 2) AS r' \
+	'SELECT round(a."x", 2) AS "r" FROM "ns:f" a'
+expect 'MATCH (a:`ns:f`) RETURN coalesce(a.y, 0) AS c' \
+	'SELECT coalesce(a."y", 0) AS "c" FROM "ns:f" a'
+expect 'MATCH (a:`ns:f`) RETURN abs(a.x) AS ax' \
+	'SELECT abs(a."x") AS "ax" FROM "ns:f" a'
+expect 'MATCH (a:`ns:f`) RETURN length(a.y) AS n' \
+	'SELECT length(a."y") AS "n" FROM "ns:f" a'
+expect 'MATCH (a:`ns:f`) RETURN weird_fn(a.x) AS w' \
+	'SELECT weird_fn(a."x") AS "w" FROM "ns:f" a'
+expect 'MATCH (a:`ns:f`) RETURN foo(a.x)' \
+	'SELECT foo(a."x") FROM "ns:f" a'
+# A function argument may be any value expression, including arithmetic.
+expect 'MATCH (a:`ns:f`) RETURN round((a.x - a.y), 2) AS d' \
+	'SELECT round((a."x" - a."y"), 2) AS "d" FROM "ns:f" a'
+# Scalar functions are valid in WHERE too.
+expect 'MATCH (a:`ns:f`) WHERE abs(a.x) > 1 RETURN a.x' \
+	'SELECT a."x" FROM "ns:f" a WHERE abs(a."x") > 1'
+# A scalar function is not an aggregate, so it is a GROUP BY key when the query
+# also aggregates.
+expect 'MATCH (a:`ns:f`) RETURN round(a.x, 1) AS rx, count(*) AS n' \
+	'SELECT round(a."x", 1) AS "rx", count(*) AS "n" FROM "ns:f" a GROUP BY round(a."x", 1)'
+# CAST uses AS-syntax and is emitted as a CAST(expr AS type).
+expect 'MATCH (a:`ns:f`) RETURN cast(a.x AS integer) AS i' \
+	'SELECT CAST(a."x" AS integer) AS "i" FROM "ns:f" a'
+expect 'MATCH (a:`ns:f`) WHERE cast(a.y AS integer) > 1 RETURN a.x' \
+	'SELECT a."x" FROM "ns:f" a WHERE CAST(a."y" AS integer) > 1'
+
+# Scalar/aggregate function errors.
+reject 'MATCH (a:`ns:f`) RETURN round(*)'               # '*' only for count(*)
+reject 'MATCH (a:`ns:f`) RETURN round(DISTINCT a.x)'    # DISTINCT only for aggregates
+reject 'MATCH (a:`ns:f`) RETURN count(a.x) + 1'         # aggregate nested in expression
+reject 'MATCH (a:`ns:f`) WHERE abs(count(a.x)) > 1 RETURN a.x'  # aggregate nested
+
 # Variable-length paths -> recursive CTE.
 expecth 'MATCH (a:`ns:f`)-[:calls*1..3]->(b:`ns2:g`) RETURN a.id, b.id' <<'EOF'
 WITH RECURSIVE "walk"(source_id, source_name, target_id, target_name, depth, path) AS (SELECT e."source_id", e."source_name", e."target_id", e."target_name", 1, '/' || e.rowid || '/' FROM "__provenance__" e WHERE e."edge_type" = 'calls' UNION ALL SELECT w."source_id", w."source_name", e."target_id", e."target_name", w."depth" + 1, w."path" || e.rowid || '/' FROM "walk" w JOIN "__provenance__" e ON e."source_id" = w."target_id" AND e."source_name" = w."target_name" WHERE e."edge_type" = 'calls' AND w."depth" < 3 AND w."path" NOT LIKE '%/' || e.rowid || '/%') SELECT a."id", b."id" FROM "walk" r JOIN "ns:f" a ON a."id" = r."source_id" JOIN "ns2:g" b ON b."id" = r."target_id" WHERE r."source_name" = 'ns:f' AND r."target_name" = 'ns2:g'
@@ -174,7 +243,6 @@ reject 'MATCH (a:`ns:f`)-[:calls*1..2]-(b:`ns:f`) RETURN b.id'           # undir
 reject 'MATCH (a:`ns:f`)-[:calls*1..2]->(b:`ns2:g`)-[:wraps]->(c) RETURN b.id'  # not sole hop
 
 # Aggregation errors.
-reject 'MATCH (a:`ns:f`) RETURN foo(a.x)'          # unknown aggregate
 reject 'MATCH (a:`ns:f`) RETURN sum(a.x, a.y)'     # aggregate arity
 reject 'MATCH (a:`ns:f`) RETURN a.x LIMIT a.x'     # non-integer LIMIT
 reject 'MATCH (a:`ns:f`) RETURN a.x ORDER BY zzz'  # ORDER BY unknown name
