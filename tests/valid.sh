@@ -46,6 +46,17 @@ MATCH (a) RETURN a;
 MATCH (a) WHERE a.x >= 1 AND a.y <= 2 RETURN a
 MATCH (a) WHERE type(a) = 'calls' RETURN a
 MATCH (a) WHERE a.t = 1.5 RETURN a
+MATCH (a) RETURN a.x + 1 AS s
+MATCH (a) RETURN a.x - a.y AS d
+MATCH (a) RETURN a.x * 2 + a.y / 3 - a.z % 4 AS m
+MATCH (a) RETURN (a.x + a.y) * 2 AS p
+MATCH (a) RETURN -a.x AS n
+MATCH (a) RETURN +a.x AS pos
+MATCH (a) RETURN round(a.x, 2) AS r
+MATCH (a) RETURN coalesce(a.x, 0) AS c
+MATCH (a) WHERE a.x - a.y > 1 RETURN a.x
+MATCH (a) WHERE a.x + 1 * 2 >= a.y RETURN a.x
+MATCH (a) WHERE -a.x < 0 RETURN a.x
 QUERIES
 
 exit $fail

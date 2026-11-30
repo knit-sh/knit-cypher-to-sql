@@ -37,6 +37,10 @@ MATCH (a) RETURN a ORDER a
 MATCH (a)-[:calls*1..2..3]->(b) RETURN b
 foobar
 MATCH (a) RETURN a LIMIT
+MATCH (a) RETURN a.x +
+MATCH (a) WHERE a.x * RETURN a.x
+MATCH (a) RETURN * a.x
+MATCH (a) RETURN a.x % % a.y
 QUERIES
 
 exit $fail

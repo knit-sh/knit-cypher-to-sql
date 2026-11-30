@@ -79,6 +79,9 @@ IDCHAR  [A-Za-z0-9_]
 ">"                 { return '>'; }
 "-"                 { return '-'; }
 "*"                 { return '*'; }
+"+"                 { return '+'; }
+"/"                 { return '/'; }
+"%"                 { return '%'; }
 "|"                 { return '|'; }
 ";"                 { return ';'; }
 

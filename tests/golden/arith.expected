@@ -1,0 +1,23 @@
+query
+  match
+    path
+      node a
+        label Foo
+      rel e dir ->
+        type calls
+      node b
+        label Foo
+  return
+    item AS secs
+      arith -
+        property e.end_time
+        property e.start_time
+    item AS neg
+      arith neg
+        property a.x
+    item AS mix
+      arith +
+        property a.x
+        arith *
+          property a.y
+          int 2
