@@ -287,5 +287,17 @@ reject 'MATCH (a:`ns:f`)-[{nope:"x"}]->(b:`ns2:g`) RETURN b.id'       # unknown 
 reject 'MATCH (a:`ns:f`)-[{alias:a.x}]->(b:`ns2:g`) RETURN b.id'      # non-literal value
 reject 'MATCH (a:`ns:f`)-[:chain*1..2 {alias:"x"}]->(b:`ns:f`) RETURN b.id'  # inline on var-length
 
+# Alias collisions: an anonymous relationship's alias must never clash with a
+# user node/edge variable, so every FROM/JOIN entry keeps a distinct alias. A
+# node variable named 'r' (the readable lone-edge alias) pushes the edge to the
+# generated '_e0'; a node variable named '_e0' (a generated alias a user may
+# spell) reclaims 'r' for the edge.
+expecth 'MATCH (r:`ns:f`)-[:calls]->(b:`ns2:g`) RETURN r.x, b.id' <<'EOF'
+SELECT r."x", b."id" FROM "__provenance__" _e0 JOIN "ns:f" r ON r."id" = _e0."source_id" JOIN "ns2:g" b ON b."id" = _e0."target_id" WHERE _e0."edge_type" = 'calls' AND _e0."source_name" = 'ns:f' AND _e0."target_name" = 'ns2:g'
+EOF
+expecth 'MATCH (_e0:`ns:f`)-[:calls]->(b:`ns2:g`) RETURN _e0.x, b.id' <<'EOF'
+SELECT _e0."x", b."id" FROM "__provenance__" r JOIN "ns:f" _e0 ON _e0."id" = r."source_id" JOIN "ns2:g" b ON b."id" = r."target_id" WHERE r."edge_type" = 'calls' AND r."source_name" = 'ns:f' AND r."target_name" = 'ns2:g'
+EOF
+
 rm -f "$schemafile"
 exit $fail

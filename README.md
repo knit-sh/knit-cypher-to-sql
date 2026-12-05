@@ -65,7 +65,7 @@ A `make dist` tarball already contains the generated parser and scanner (`cypher
 bison, and flex are *not* required:
 
 ```sh
-tar xzf knit-cypher-to-sql-0.1.0.tar.gz && cd knit-cypher-to-sql-0.1.0
+tar xzf knit-cypher-to-sql-0.2.1.tar.gz && cd knit-cypher-to-sql-0.2.1
 mkdir build && cd build
 ../configure
 make

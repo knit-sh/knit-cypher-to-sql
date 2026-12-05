@@ -715,6 +715,46 @@ static char *own_alias(char **owned, int *nowned, const char *fmt, int n)
 	return s;
 }
 
+/* Is `cand` already used as a node/edge variable or an assigned alias? */
+static int alias_in_use(const Slot *slots, int nslots,
+                        const Edge *edges, int nedges, const char *cand)
+{
+	for (int i = 0; i < nslots; i++)
+		if ((slots[i].var && strcmp(slots[i].var, cand) == 0)
+			|| (slots[i].alias && strcmp(slots[i].alias, cand) == 0))
+			return 1;
+	for (int i = 0; i < nedges; i++)
+		if ((edges[i].var && strcmp(edges[i].var, cand) == 0)
+			|| (edges[i].alias && strcmp(edges[i].alias, cand) == 0))
+			return 1;
+	return 0;
+}
+
+/*
+ * Generate an owned "<prefix><n>" alias (n from 0) that collides with no
+ * node/edge variable or already-assigned alias. A user variable can be any
+ * identifier -- including one that looks like a generated alias (`_e0`) -- so
+ * the anonymous aliases must be checked against the taken names, not merely
+ * given a prefix.
+ */
+static char *gen_alias(char **owned, int *nowned, const Slot *slots,
+                      int nslots, const Edge *edges, int nedges,
+                      const char *prefix)
+{
+	char buf[32];
+	int n = 0;
+	do {
+		snprintf(buf, sizeof buf, "%s%d", prefix, n++);
+	} while (alias_in_use(slots, nslots, edges, nedges, buf));
+	char *s = strdup(buf);
+	if (!s) {
+		fprintf(stderr, "knit-cypher-to-sql: out of memory\n");
+		exit(1);
+	}
+	owned[(*nowned)++] = s;
+	return s;
+}
+
 /*
  * Find or create the slot for a node occurrence. Nodes are matched by variable
  * name (so a variable shared across hops/patterns is one slot); anonymous nodes
@@ -905,14 +945,24 @@ static int transform_general(const Match *m, const Return *r,
 		slots[i].name = name;
 	}
 
-	/* Name each edge (variable, or a generated alias) . */
+	/* Name each edge: its variable, the readable "r" for a lone anonymous
+	 * edge, else "_e<i>" -- but never a name a node/edge variable already
+	 * took, which would make two FROM/JOIN entries share an alias. */
 	for (int i = 0; i < nedges; i++) {
-		if (edges[i].var)
+		if (edges[i].var) {
 			edges[i].alias = edges[i].var;
-		else if (nedges == 1)
+		} else if (nedges == 1
+			&& !alias_in_use(slots, nslots, edges, nedges, "r")) {
 			edges[i].alias = "r";
-		else
-			edges[i].alias = own_alias(owned, &nowned, "_e%d", i);
+		} else {
+			char pref[32];
+			snprintf(pref, sizeof pref, "_e%d", i);
+			edges[i].alias =
+				alias_in_use(slots, nslots, edges, nedges, pref)
+				? gen_alias(owned, &nowned, slots, nslots,
+					edges, nedges, "_e")
+				: own_alias(owned, &nowned, "_e%d", i);
+		}
 	}
 
 	/* Mark lone nodes, validate labels resolve, and give lone nodes aliases. */
@@ -928,9 +978,16 @@ static int transform_general(const Match *m, const Return *r,
 					"which table to query");
 				goto done;
 			}
-			if (!slots[i].alias)
+			if (!slots[i].alias) {
+				char pref[32];
+				snprintf(pref, sizeof pref, "_n%d", i);
 				slots[i].alias =
-					own_alias(owned, &nowned, "_n%d", i);
+					alias_in_use(slots, nslots, edges,
+						nedges, pref)
+					? gen_alias(owned, &nowned, slots,
+						nslots, edges, nedges, "_n")
+					: own_alias(owned, &nowned, "_n%d", i);
+			}
 		}
 	}
 
